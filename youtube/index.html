@@ -104,6 +104,7 @@
         <span><span class="t">${esc(v.title)}</span><span class="m">${esc(v.channel)} · ${fmt(v.duration)}</span></span></button>`).join('');
       list.querySelectorAll('.item').forEach(b => b.onclick = () => play(items[+b.dataset.i]));
       const first = list.querySelector('.item'); if (first) first.focus();
+      if (items[0]) fetch(API + '/api/yt/prep/' + items[0].id + '?k=' + encodeURIComponent(KEY)).catch(() => {});
     } catch { status.textContent = 'Cannot reach your Mac right now. Is it awake?'; }
   }
   $('f').addEventListener('submit', e => { e.preventDefault(); const q = $('q').value.trim(); if (q) { $('q').blur(); search(q); } else $('q').focus(); });
@@ -111,8 +112,6 @@
   // ---------- Player ----------
   let yt = null, ytReady = false, current = null, usingVideo = false, pollTimer = null;
   const vid = $('vid'), pst = $('pstatus');
-  window.onYouTubeIframeAPIReady = () => { ytReady = true; };
-  const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
 
   function show(id) { document.querySelectorAll('.screen').forEach(x => x.classList.toggle('on', x.id === id)); }
   function play(v) {
@@ -120,34 +119,24 @@
     $('ptitle').textContent = v.title; pst.textContent = '';
     vid.pause(); vid.removeAttribute('src'); vid.style.display = 'none'; $('yt').style.display = 'block';
     show('watch'); $('pp').focus(); $('pp').textContent = '❚❚';
-    if (!ytReady || !window.YT) return macCopy();
-    // If YouTube's player hasn't started within 12s (blocked or silent failure), use the Mac copy.
-    clearTimeout(window._ytWatch);
-    window._ytWatch = setTimeout(() => {
-      try { if (current && current.id === v.id && !usingVideo && (!yt || !yt.getPlayerState || yt.getPlayerState() !== 1)) macCopy(); } catch { macCopy(); }
-    }, 12000);
-    if (!yt) {
-      yt = new YT.Player('yt', { videoId: v.id, playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, modestbranding: 1 },
-        events: { onError: () => macCopy(), onReady: e => e.target.playVideo(),
-          onStateChange: e => { $('pp').textContent = e.data === 1 ? '❚❚' : '▶'; } } });
-    } else { yt.loadVideoById(v.id); }
+    macCopy();
   }
   // Video blocks embedding (or YouTube player not available): play a copy saved on the Mac.
   async function macCopy() {
     if (!current) return;
     usingVideo = true; $('yt').style.display = 'none'; vid.style.display = 'block';
     try { yt && yt.stopVideo(); } catch {}
-    const id = current.id; let n = 0;
-    pst.textContent = 'This one plays from your Mac. Getting it ready…';
+    const id = current.id; let n = 0, lastPct = 0;
+    pst.textContent = 'Getting it ready…';
     const check = async () => {
       if (!current || current.id !== id || !usingVideo) return;
       try {
         const r = await fetch(API + '/api/yt/prep/' + id + '?k=' + encodeURIComponent(KEY));
-        const j = await r.json();
-        if (j.ready) { pst.textContent = ''; vid.src = API + '/api/yt/file/' + id + '?k=' + encodeURIComponent(KEY); vid.play().catch(() => {}); $('pp').textContent = '❚❚'; return; }
+        const j = await r.json(); lastPct = j.pct || lastPct;
+        if (j.ready) { pst.textContent = ''; vid.src = API + '/api/yt/file/' + id + '?k=' + encodeURIComponent(KEY); vid.play().catch(() => { $('pp').textContent = '▶'; pst.textContent = 'Pinch ▶ to play'; }); return; }
       } catch {}
-      n++; pst.textContent = 'Getting it ready… ' + (n * 3) + 's';
-      pollTimer = setTimeout(check, 3000);
+      n++; pst.textContent = 'Getting it ready… ' + (lastPct ? lastPct + '%' : '');
+      pollTimer = setTimeout(check, 1500);
     };
     check();
   }
