@@ -121,6 +121,11 @@
     vid.pause(); vid.removeAttribute('src'); vid.style.display = 'none'; $('yt').style.display = 'block';
     show('watch'); $('pp').focus(); $('pp').textContent = '❚❚';
     if (!ytReady || !window.YT) return macCopy();
+    // If YouTube's player hasn't started within 12s (blocked or silent failure), use the Mac copy.
+    clearTimeout(window._ytWatch);
+    window._ytWatch = setTimeout(() => {
+      try { if (current && current.id === v.id && !usingVideo && (!yt || !yt.getPlayerState || yt.getPlayerState() !== 1)) macCopy(); } catch { macCopy(); }
+    }, 12000);
     if (!yt) {
       yt = new YT.Player('yt', { videoId: v.id, playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, modestbranding: 1 },
         events: { onError: () => macCopy(), onReady: e => e.target.playVideo(),
