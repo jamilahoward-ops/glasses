@@ -16,7 +16,7 @@
   form { display:flex; gap:2vw; }
   input { flex:1; min-width:0; background:var(--card); color:var(--ink); border:2px solid #333; border-radius:2vh; font-size:4.6vh; padding:1.8vh 3vw; outline:none; }
   button { background:var(--card); color:var(--ink); border:2px solid #333; border-radius:2vh; font-size:4vh; padding:1.6vh 3vw; outline:none; }
-  input:focus, button:focus { border-color:var(--accent); background:#1d1010; }
+  input:focus, button:focus, a:focus { border-color:var(--accent); background:#1d1010; }
   #list { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:1.6vh; scroll-behavior:smooth; }
   .item { display:flex; gap:3vw; align-items:center; text-align:left; padding:1.2vh 2vw; }
   .item img { width:30vw; aspect-ratio:16/9; object-fit:cover; border-radius:1.2vh; flex:none; background:#222; }
@@ -35,7 +35,7 @@
 </head>
 <body>
 <section id="home" class="screen on">
-  <header><b>YOUTUBE</b><span id="clock"></span></header>
+  <header><b>YOUTUBE</b><span><a href="../" style="color:#e8b98a;text-decoration:none;border:2px solid #333;border-radius:1.6vh;padding:.6vh 2vw;margin-right:2vw">✳ Claude</a><span id="clock"></span></span></header>
   <form id="f" autocomplete="off">
     <input id="q" type="search" placeholder="Pinch to search" enterkeyhint="search" aria-label="Search YouTube">
     <button type="submit">Go</button>

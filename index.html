@@ -15,7 +15,7 @@
   form { display:flex; gap:2vw; }
   input { flex:1; min-width:0; background:#111; color:var(--ink); border:2px solid #333; border-radius:2vh;
     font-size:5vh; padding:2vh 3vw; outline:none; }
-  input:focus, button:focus { border-color:var(--accent); }
+  input:focus, button:focus, a:focus { border-color:var(--accent) !important; outline:none; }
   button { background:#111; color:var(--ink); border:2px solid #333; border-radius:2vh; font-size:4.5vh; padding:2vh 3vw; }
   #reply { flex:1; overflow-y:auto; font-size:5.6vh; line-height:1.38; white-space:pre-wrap; scroll-behavior:smooth; }
   #reply.you { color:var(--dim); }
@@ -26,7 +26,7 @@
 </head>
 <body>
 <main>
-  <header><b>CLAUDE</b><span id="clock"></span></header>
+  <header><b>CLAUDE</b><span><a id="ytlink" href="youtube/" style="color:#ff5b5b;text-decoration:none;border:2px solid #333;border-radius:1.6vh;padding:.6vh 2vw;margin-right:2vw">▶ YouTube</a><span id="clock"></span></span></header>
   <form id="f" autocomplete="off">
     <input id="q" type="text" placeholder="Pinch to talk" enterkeyhint="send" aria-label="Talk to Claude">
     <button id="send" type="submit">Send</button>
