@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude</title>
+<style>
+  :root { --ink:#f4efe6; --dim:#9c958a; --accent:#e8b98a; --bg:#000; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { background:var(--bg); color:var(--ink); height:100%; overflow:hidden;
+    font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { height:100vh; display:flex; flex-direction:column; padding:6vh 6vw; gap:3vh; }
+  header { display:flex; justify-content:space-between; align-items:center; font-size:4vh; color:var(--dim); }
+  header b { color:var(--accent); font-weight:600; letter-spacing:.04em; }
+  form { display:flex; gap:2vw; }
+  input { flex:1; min-width:0; background:#111; color:var(--ink); border:2px solid #333; border-radius:2vh;
+    font-size:5vh; padding:2vh 3vw; outline:none; }
+  input:focus, button:focus { border-color:var(--accent); }
+  button { background:#111; color:var(--ink); border:2px solid #333; border-radius:2vh; font-size:4.5vh; padding:2vh 3vw; }
+  #reply { flex:1; overflow-y:auto; font-size:5.6vh; line-height:1.38; white-space:pre-wrap; scroll-behavior:smooth; }
+  #reply.you { color:var(--dim); }
+  #status { font-size:3.8vh; color:var(--dim); min-height:4.5vh; }
+  .dot { display:inline-block; width:1.6vh; height:1.6vh; border-radius:50%; background:var(--accent); margin-right:1.5vw; animation:p 1.2s infinite; }
+  @keyframes p { 50% { opacity:.25; } }
+</style>
+</head>
+<body>
+<main>
+  <header><b>CLAUDE</b><span id="clock"></span></header>
+  <form id="f" autocomplete="off">
+    <input id="q" type="text" placeholder="Pinch to talk" enterkeyhint="send" aria-label="Talk to Claude">
+    <button id="send" type="submit">Send</button>
+  </form>
+  <div id="reply">Pinch the box, say what you need, then Send.</div>
+  <div id="status"></div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  // Key + optional API base arrive once in the install URL hash: #k=KEY&a=https://bridge
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('k')) store.set('gk', h.get('k'));
+  if (h.get('a')) store.set('ga', h.get('a'));
+  if (h.get('k') || h.get('a')) history.replaceState(null, '', location.pathname);
+  const KEY = store.get('gk') || '';
+  let API = (store.get('ga') || location.origin).replace(/\/$/, '');
+
+  // If hosted on a static page, find the live bridge address from endpoint.json.
+  async function resolveApi() {
+    if (store.get('ga')) return;
+    try {
+      const r = await fetch('endpoint.json?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) { const j = await r.json(); if (j.url) API = j.url.replace(/\/$/, ''); }
+    } catch {}
+  }
+
+  const reply = $('reply'), status = $('status'), q = $('q');
+  const tick = () => { $('clock').textContent = new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }); };
+  tick(); setInterval(tick, 20000);
+
+  function speak(text) {
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text.slice(0, 600));
+      u.rate = 1.05;
+      speechSynthesis.speak(u);
+    } catch {}
+  }
+  function show(text, you) { reply.textContent = text; reply.className = you ? 'you' : ''; reply.scrollTop = 0; }
+  function setStatus(html) { status.innerHTML = html; }
+
+  async function call(path, opts = {}) {
+    const r = await fetch(API + path, { ...opts, headers: { 'content-type': 'application/json', 'x-key': KEY } });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('This glasses app is not linked. Reinstall from the link.');
+    return { ok: r.ok, status: r.status, j };
+  }
+
+  let working = false;
+  async function ask(text) {
+    if (working) return;
+    working = true;
+    show('“' + text + '”', true);
+    setStatus('<span class="dot"></span>Working');
+    try {
+      const { ok, j } = await call('/api/ask', { method: 'POST', body: JSON.stringify({ text }) });
+      if (!j.id) { finish(j.reply || j.error || 'Something went wrong.'); return; }
+      const started = Date.now();
+      const poll = async () => {
+        try {
+          const r = await call('/api/job/' + j.id);
+          if (r.j.status === 'working') {
+            setStatus('<span class="dot"></span>Working · ' + Math.round((Date.now() - started) / 1000) + 's');
+            return setTimeout(poll, 2000);
+          }
+          finish(r.j.reply || 'Done.');
+        } catch (e) { setTimeout(poll, 4000); setStatus('Reconnecting'); }
+      };
+      setTimeout(poll, 1500);
+    } catch (e) {
+      finish(e.message.includes('linked') ? e.message : 'Cannot reach your Mac right now. Is it awake?');
+    }
+  }
+  function finish(text) {
+    working = false;
+    show(text);
+    setStatus('Swipe to scroll · pinch the box to reply');
+    speak(text);
+    q.value = '';
+    q.focus();
+  }
+
+  $('f').addEventListener('submit', e => {
+    e.preventDefault();
+    const text = q.value.trim();
+    if (text) ask(text); else q.focus();
+  });
+  // Neural Band / touchpad arrive as arrow keys: scroll long replies.
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { reply.scrollTop += reply.clientHeight * 0.8; }
+    if (e.key === 'ArrowUp') { reply.scrollTop -= reply.clientHeight * 0.8; }
+  });
+
+  resolveApi().then(async () => {
+    if (!KEY) { show('Not linked yet. Open this app from your install link.'); return; }
+    try { const r = await fetch(API + '/api/health'); if (r.ok) setStatus('Connected to your Mac'); else setStatus('Mac not reachable'); }
+    catch { setStatus('Mac not reachable'); }
+    q.focus();
+  });
+})();
+</script>
+</body>
+</html>
