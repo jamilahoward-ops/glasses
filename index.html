@@ -81,8 +81,10 @@
   }
 
   let working = false;
-  async function ask(text) {
+  let retried = false;
+  async function ask(text, isRetry) {
     if (working) return;
+    if (!isRetry) retried = false;
     working = true;
     show('“' + text + '”', true);
     setStatus('<span class="dot"></span>Working');
@@ -102,7 +104,10 @@
       };
       setTimeout(poll, 1500);
     } catch (e) {
-      finish(e.message.includes('linked') ? e.message : 'Cannot reach your Mac right now. Is it awake?');
+      if (e.message.includes('linked')) return finish(e.message);
+      // Address may have changed: look it up again and retry once.
+      if (!retried) { retried = true; working = false; await resolveApi(); return ask(text, true); }
+      finish('Cannot reach your Mac right now. Is it awake?');
     }
   }
   function finish(text) {
