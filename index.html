@@ -42,10 +42,10 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch {} },
   };
   // Key + optional API base arrive once in the install URL hash: #k=KEY&a=https://bridge
-  const h = new URLSearchParams(location.hash.slice(1));
+  const h = new URLSearchParams(location.hash.slice(1) || location.search.slice(1));
   if (h.get('k')) store.set('gk', h.get('k'));
   if (h.get('a')) store.set('ga', h.get('a'));
-  if (h.get('k') || h.get('a')) history.replaceState(null, '', location.pathname);
+  if (h.get('k') || h.get('a')) { try { history.replaceState(null, '', location.pathname); } catch {} }
   const KEY = store.get('gk') || '';
   let API = (store.get('ga') || location.origin).replace(/\/$/, '');
 
@@ -117,7 +117,7 @@
   $('f').addEventListener('submit', e => {
     e.preventDefault();
     const text = q.value.trim();
-    if (text) ask(text); else q.focus();
+    if (text) { q.value = ''; q.blur(); ask(text); } else q.focus();
   });
   // Neural Band / touchpad arrive as arrow keys: scroll long replies.
   document.addEventListener('keydown', e => {
