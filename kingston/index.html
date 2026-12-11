@@ -48,10 +48,15 @@
   const KAPI = "https://atelier-ivory-studio.vercel.app";
   async function linkKey() {
     if (KEY) return;
+    const gk = ls.get("gk") || "";
+    try {
+      const r = await fetch(KAPI + "/api/glasses/link", { method: "POST", headers: { "x-key": gk }, cache: "no-store" });
+      if (r.ok) { KEY = (await r.json()).key || ""; if (KEY) { ls.set("kk", KEY); return; } }
+    } catch {}
     try {
       let api = (ls.get("ga") || "").replace(/\/$/, "");
       if (!api) { const e = await fetch("../endpoint.json?t=" + Date.now(), { cache: "no-store" }); api = (await e.json()).url.replace(/\/$/, ""); }
-      const r = await fetch(api + "/api/kingston-key", { headers: { "x-key": ls.get("gk") || "" }, cache: "no-store" });
+      const r = await fetch(api + "/api/kingston-key", { headers: { "x-key": gk }, cache: "no-store" });
       if (r.ok) { KEY = (await r.json()).key || ""; if (KEY) ls.set("kk", KEY); }
     } catch {}
   }
@@ -139,7 +144,7 @@
 
   (async () => {
     await linkKey();
-    if (!KEY) { thread.innerHTML = '<div class="m">Could not link: Mac not reachable to link Kingston. Try again in a minute.</div>'; return; }
+    if (!KEY) { thread.innerHTML = '<div class="m">Could not link Kingston. Close and reopen Claude, then tap Kingston again.</div>'; return; }
     refresh(true);
     setInterval(() => refresh(false), 15000);
   })();
