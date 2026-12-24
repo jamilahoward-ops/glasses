@@ -75,10 +75,12 @@
     } catch {}
   }
   /* ---------- his own voice, from her MacBook. Never any other voice: if the Mac is off, he stays in text. ---------- */
-  let ctx = null, playing = [], voiceCtrl = null, pass = null, lastSaid = "";
-  const wakeAudio = () => { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === "suspended") ctx.resume(); } catch {} };
+  const him = new Audio(); him.preload = "auto"; him.setAttribute("playsinline", "");
+  let voiceCtrl = null, talking = false, pass = null, lastSaid = "", opened = false;
+  // the first tap lets this page play sound later, when his words arrive
+  const wakeAudio = () => { if (opened) return; opened = true; him.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="; him.play().catch(() => {}); };
   ["keydown", "click", "pointerdown"].forEach((e) => document.addEventListener(e, wakeAudio, true));
-  function hush() { if (voiceCtrl) voiceCtrl.abort(); voiceCtrl = null; playing.forEach((n) => { try { n.stop(); } catch {} }); playing = []; }
+  function hush() { if (voiceCtrl) voiceCtrl.abort(); voiceCtrl = null; talking = false; if (him.src) { him.pause(); him.removeAttribute("src"); him.load(); } }
   async function mac(fresh) {
     let u = fresh ? "" : (ls.get("ga") || "").replace(/\/$/, "");
     if (!u) { const e = await fetch("../endpoint.json?t=" + Date.now(), { cache: "no-store" }); u = (await e.json()).url.replace(/\/$/, ""); ls.set("ga", u); pass = null; }
@@ -94,39 +96,24 @@
     hush();
     t = (t || "").trim().slice(0, 900);
     if (!t) return;
-    wakeAudio();
-    if (ctx && ctx.state !== "running") await new Promise((r) => setTimeout(r, 300));
-    if (!ctx || ctx.state !== "running") { status.textContent = "Tap ▶ Hear him"; return; } // sound needs one tap first
     const ctrl = voiceCtrl = new AbortController(), mine = () => voiceCtrl === ctrl && !ctrl.signal.aborted;
     for (let tries = 0; tries < 2 && mine(); tries++) {
       const slow = setTimeout(() => ctrl.abort(), 15000); // never hang waiting for the Mac
-      let begun = false;
       try {
         const u = await mac(tries > 0), p = await getPass(u, ctrl.signal);
         const r = await fetch(u + "/api/kingston-say", { method: "POST", headers: { "content-type": "application/json", "x-pass": p }, body: JSON.stringify({ text: t }), signal: ctrl.signal });
         if (r.status === 401) pass = null;
-        if (!r.ok || !r.body) throw new Error("say " + r.status);
-        const rd = r.body.getReader(); let at = 0, odd = new Uint8Array(0);
-        for (;;) {
-          const { value, done } = await rd.read();
-          if (done || !mine()) break;
-          clearTimeout(slow);
-          const all = new Uint8Array(odd.length + value.length); all.set(odd); all.set(value, odd.length);
-          const n = all.length >> 1; odd = all.slice(n * 2); if (!n) continue;
-          const v = new DataView(all.buffer), b = ctx.createBuffer(1, n, 24000), f = b.getChannelData(0);
-          for (let i = 0; i < n; i++) f[i] = v.getInt16(i * 2, true) / 32768;
-          const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination);
-          at = Math.max(at, ctx.currentTime + (begun ? 0.02 : 0.3)); src.start(at); at += b.duration; playing.push(src);
-          if (!begun) { begun = true; status.textContent = "Kingston is speaking"; }
-        }
+        if (!r.ok) throw new Error("say " + r.status);
+        const { clip } = await r.json();
         clearTimeout(slow);
-        const left = Math.max(0, (at - ctx.currentTime) * 1000);
-        setTimeout(() => { if (mine()) { playing = []; status.textContent = READY; } }, left);
+        if (!mine()) return;
+        const over = () => { if (mine()) { talking = false; status.textContent = READY; } };
+        him.onended = over; him.onerror = over;
+        him.src = u + "/api/kingston-clip/" + clip + ".mp3";
+        try { await him.play(); talking = true; if (mine()) status.textContent = "Kingston is speaking"; }
+        catch (e) { if (mine()) status.textContent = e.name === "NotAllowedError" ? "Tap ▶ Hear him" : READY; }
         return;
-      } catch {
-        clearTimeout(slow);
-        if (begun) { if (mine()) status.textContent = READY; return; } // don't start over halfway through
-      }
+      } catch { clearTimeout(slow); }
     }
     if (voiceCtrl === ctrl) status.textContent = "His voice needs your MacBook on. He's here in text.";
   }
@@ -167,7 +154,7 @@
         setTimeout(() => { banner.style.display = "none"; }, 8000);
       }
       if (lastHis) { lastSaid = lastHis.content; lastSeen = lastHis.id; ls.set("kseen", lastSeen); }
-      if (!voiceCtrl || voiceCtrl.signal.aborted || !playing.length) { if (!/needs your MacBook/.test(status.textContent) || first) status.textContent = READY; }
+      if (!talking) { if (!/needs your MacBook/.test(status.textContent) || first) status.textContent = READY; }
     } catch (e) {
       status.textContent = e.message === "unlinked" ? "Not linked. Open this app from your install link." : "Can't reach him right now. Retrying…";
     }
