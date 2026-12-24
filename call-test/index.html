@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call test</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { background:#000; color:#f4efe6; height:100%; overflow:hidden; font-family:-apple-system,"Helvetica Neue",Arial,sans-serif; }
+  main { height:100vh; display:flex; flex-direction:column; padding:5vh 6vw; gap:2.4vh; }
+  header { display:flex; justify-content:space-between; align-items:baseline; font-size:3.8vh; }
+  header b { color:#d8b87c; letter-spacing:.12em; }
+  a, button { color:#f4efe6; background:#111; border:2px solid #333; border-radius:2vh; text-decoration:none; }
+  a { font-size:3.2vh; padding:.6vh 2vw; } button { font-size:5.4vh; padding:2.4vh 3vw; }
+  a:focus, button:focus { border-color:#d8b87c; outline:none; }
+  #say { font-size:5vh; line-height:1.3; min-height:13vh; }
+  #out { font-size:4.8vh; line-height:1.5; }
+  #live { display:none; color:#ff6b5e; font-size:4vh; font-weight:600; }
+  #bar { height:2vh; background:#222; border-radius:1vh; overflow:hidden; } #bar i { display:block; height:100%; width:0; background:#d8b87c; }
+  video { flex:1; min-height:0; object-fit:contain; visibility:hidden; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>CALL TEST</b><a href="../">✳ Claude</a></header>
+  <div id="say">Three quick checks. Nothing is saved or sent.</div>
+  <button id="go" type="button" autofocus>1. Test my voice</button>
+  <div id="live" role="status">● On</div>
+  <div id="bar"><i></i></div>
+  <div id="out" role="status"></div>
+  <video id="v" autoplay muted playsinline></video>
+</main>
+<script>
+// Everything stays on the glasses: no recording, no upload, no storage. Every track stops by itself after a few seconds.
+(() => {
+  const $ = (id) => document.getElementById(id), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const STEPS = [
+    { name: "Voice", want: { audio: true }, say: "Talk for five seconds.", button: "1. Test my voice" },
+    { name: "Camera", want: { video: true }, say: "Look around for five seconds.", button: "2. Test the camera" },
+    { name: "Both together", want: { audio: true, video: true }, say: "Talk and look around.", button: "3. Test both" },
+  ];
+  let step = 0, stream = null, busy = false, run = 0; const res = [];
+  const stop = () => { run++; stream?.getTracks().forEach((t) => t.stop()); stream = null; $("v").srcObject = null; $("v").style.visibility = "hidden"; $("live").style.display = "none"; $("bar").firstChild.style.width = 0; };
+  async function check(s) {
+    if (!navigator.mediaDevices?.getUserMedia) return "NO (not offered)";
+    const me = ++run; let got, ctx;
+    try { got = await navigator.mediaDevices.getUserMedia(s.want); }
+    catch (e) { return "NO (" + ({ NotFoundError: "not available", NotAllowedError: "not allowed", NotReadableError: "in use" }[e.name] || e.name) + ")"; }
+    if (me !== run || document.hidden) { got.getTracks().forEach((t) => t.stop()); return "NO (page closed)"; }
+    stream = got; $("live").style.display = "block"; $("say").textContent = s.say;
+    let peak = 0, light = 0, frames = 0, last = -1, size = "";
+    try {
+      let an, buf;
+      if (s.want.audio) { ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume(); an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(got).connect(an); buf = new Float32Array(an.fftSize); }
+      const v = $("v"), c = document.createElement("canvas"); c.width = 32; c.height = 32; const g = c.getContext("2d", { willReadFrequently: true });
+      if (s.want.video) { v.srcObject = got; v.style.visibility = "visible"; v.play().catch(() => {}); }
+      for (const end = performance.now() + 5000; performance.now() < end && me === run;) {
+        if (an) { an.getFloatTimeDomainData(buf); let p = 0; for (const x of buf) p = Math.max(p, Math.abs(x)); peak = Math.max(peak, p); $("bar").firstChild.style.width = Math.min(100, p * 250) + "%"; }
+        if (s.want.video && v.videoWidth && v.currentTime !== last) { last = v.currentTime; frames++; size = v.videoWidth + "×" + v.videoHeight; g.drawImage(v, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data; for (let i = 0; i < d.length; i += 4) light = Math.max(light, d[i], d[i + 1], d[i + 2]); }
+        await sleep(60);
+      }
+      if (me !== run) return "NO (stopped early)";
+    } catch (e) { return "NO (" + e.name + ")"; } finally { ctx?.close().catch(() => {}); got.getTracks().forEach((t) => t.stop()); if (me === run) stop(); }
+    const a = !s.want.audio || peak > 0.01, b = !s.want.video || (frames > 5 && light > 12);
+    const why = [s.want.audio && (a ? "heard you" : "silent"), s.want.video && (b ? size : "no picture")].filter(Boolean).join(", ");
+    return (a && b ? "YES" : "NO") + " (" + why + ")";
+  }
+  $("go").addEventListener("click", async () => {
+    if (busy) return; busy = true;
+    if (step >= STEPS.length) { step = 0; res.length = 0; $("out").textContent = ""; }
+    const s = STEPS[step]; $("say").textContent = "If it asks, choose Allow."; $("go").textContent = "Testing…";
+    res.push(s.name + ": " + await check(s)); $("out").innerHTML = ""; for (const r of res) { const d = document.createElement("div"); d.textContent = r; $("out").append(d); }
+    step++; const done = step >= STEPS.length;
+    $("say").textContent = done ? "All done. Tell Claude what you see here." : "Good. Next one."; $("go").textContent = done ? "Start over" : STEPS[step].button; $("go").focus(); busy = false;
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
+  window.addEventListener("pagehide", stop); $("go").focus();
+})();
+</script>
+</body>
+</html>
