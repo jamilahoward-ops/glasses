@@ -92,6 +92,20 @@
     if (!r.ok) throw new Error("pass " + r.status);
     pass = await r.json(); return pass.pass;
   }
+  // Hands the player his voice as it arrives (a plain link makes it wait for about 4 seconds of sound first)
+  async function feed(MS, from, signal) {
+    const ms = new MS(), url = URL.createObjectURL(ms); him.src = url;
+    await new Promise((r) => ms.addEventListener("sourceopen", r, { once: true })); URL.revokeObjectURL(url);
+    const sb = ms.addSourceBuffer("audio/mpeg"), rd = (await fetch(from, { signal, cache: "no-store" })).body.getReader();
+    const add = (v) => new Promise((ok, no) => { sb.addEventListener("updateend", ok, { once: true }); sb.addEventListener("error", no, { once: true }); sb.appendBuffer(v); });
+    let start, begun = new Promise((r) => { start = r; });
+    (async () => {
+      try { for (;;) { const { value, done } = await rd.read(); if (done) break; await add(value); if (sb.buffered.length && sb.buffered.end(0) > 0.7) start(); } } catch {}
+      try { if (ms.readyState === "open") ms.endOfStream(); } catch {}
+      start();
+    })();
+    await begun;
+  }
   async function speak(t) {
     hush();
     t = (t || "").trim().slice(0, 900);
@@ -109,7 +123,8 @@
         if (!mine()) return;
         const over = () => { if (mine()) { talking = false; status.textContent = READY; } };
         him.onended = over; him.onerror = over;
-        him.src = u + "/api/kingston-clip/" + clip + ".mp3";
+        const from = u + "/api/kingston-clip/" + clip + ".mp3", MS = window.MediaSource;
+        if (MS && MS.isTypeSupported("audio/mpeg")) await feed(MS, from, ctrl.signal); else him.src = from;
         try { await him.play(); talking = true; if (mine()) status.textContent = "Kingston is speaking"; }
         catch (e) { if (mine()) status.textContent = e.name === "NotAllowedError" ? "Tap ▶ Hear him" : READY; }
         return;
