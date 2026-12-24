@@ -96,11 +96,11 @@
   async function feed(MS, from, signal) {
     const ms = new MS(), url = URL.createObjectURL(ms); him.src = url;
     await new Promise((r) => ms.addEventListener("sourceopen", r, { once: true })); URL.revokeObjectURL(url);
-    const sb = ms.addSourceBuffer("audio/mpeg"), rd = (await fetch(from, { signal, cache: "no-store" })).body.getReader();
+    const sb = ms.addSourceBuffer("audio/mpeg");
     const add = (v) => new Promise((ok, no) => { sb.addEventListener("updateend", ok, { once: true }); sb.addEventListener("error", no, { once: true }); sb.appendBuffer(v); });
     let start, begun = new Promise((r) => { start = r; });
     (async () => {
-      try { for (;;) { const { value, done } = await rd.read(); if (done) break; await add(value); if (sb.buffered.length && sb.buffered.end(0) > 0.7) start(); } } catch {}
+      try { for (let have = 0, last = false; !last;) { const r = await fetch(from + "?from=" + have, { signal, cache: "no-store" }); if (!r.ok) break; const v = await r.arrayBuffer(); last = r.headers.get("X-Done") === "1"; have += v.byteLength; if (v.byteLength) await add(v); if (sb.buffered.length && sb.buffered.end(0) > 0.5) start(); } } catch {}
       try { if (ms.readyState === "open") ms.endOfStream(); } catch {}
       start();
     })();
