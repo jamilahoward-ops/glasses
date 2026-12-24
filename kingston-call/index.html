@@ -130,6 +130,8 @@
     catch (e) { state(e.name === "NotAllowedError" ? "The camera wasn't allowed." : "The camera isn't available here yet."); }
   }
   $("call").addEventListener("click", start); $("cam").addEventListener("click", eye);
+  // Glasses wristband: a swipe moves between the two buttons, a pinch presses.
+  document.addEventListener("keydown", (e) => { if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return; e.preventDefault(); const cam = $("cam"), on = getComputedStyle(cam).display !== "none"; (on && (e.key === "ArrowRight" || e.key === "ArrowDown") ? cam : $("call")).focus(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) hangUp(); }); window.addEventListener("pagehide", () => hangUp());
   if (!KEY) state("This device isn't linked yet."); $("call").focus();
 })();
