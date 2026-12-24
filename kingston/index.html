@@ -133,7 +133,8 @@
     if (voiceCtrl === ctrl) status.textContent = "His voice needs your MacBook on. He's here in text.";
   }
   const READY = "Pinch the box and talk · swipe to scroll";
-  $("again").onclick = () => { if (lastSaid) { status.textContent = "One second"; speak(lastSaid); } };
+  let tapped = 0; // one pinch can arrive as two taps
+  $("again").onclick = () => { if (Date.now() - tapped < 1500) return; tapped = Date.now(); if (lastSaid) { status.textContent = "One second"; speak(lastSaid); } };
 
   async function api(method, body) {
     const r = await fetch(KAPI + "/api/glasses", { method, headers: { "content-type": "application/json", "x-glasses-key": KEY }, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
