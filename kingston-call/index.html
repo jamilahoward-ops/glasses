@@ -50,7 +50,7 @@
     return { pub: await crypto.subtle.exportKey("raw", mine.publicKey), up: await k("up", "encrypt"), down: await k("down", "decrypt") };
   }
   function hangUp(why) {
-    const x = c; if (!x) return; c = null;
+    const x = c; if (!x) return; c = null; clearInterval(x.look);
     x.mic?.getTracks().forEach((t) => t.stop()); x.eye?.getTracks().forEach((t) => t.stop()); $("v").srcObject = null; $("v").style.display = "none";
     try { x.ws?.close(); } catch {} x.ctx?.close().catch(() => {}); awake?.release().catch(() => {}); awake = null;
     $("cam").style.display = "none"; $("cam").textContent = "Let him see"; $("call").textContent = "Call Kingston"; $("bar").firstChild.style.width = 0; lights(); state(why || "Call ended.");
@@ -85,7 +85,7 @@
     const j = JSON.parse(dec.decode(m.subarray(1)));
     if (j.end) return hangUp(j.end === "quiet" ? "It got quiet, so I hung up." : j.end === "bye" ? "Call ended." : "Call ended: " + j.end + ".");
     if (j.state === "waking") state("He's picking up…"); if (j.state === "listening") { me.ready = true; $("cam").style.display = "block"; state("He's listening."); }
-    if (j.state === "thinking") { me.playAt = 0; state("Mm…"); } if (j.state === "speaking") { me.mute = false; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
+    if (j.state === "thinking") { me.playAt = 0; state("Mm…"); } if (j.state === "speaking") { me.mute = false; if (!talking(me)) me.playAt = 0; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
     if (j.heard) $("her").textContent = "You: " + j.heard;
     if (j.said) { $("him").textContent = j.said; const left = Math.max(0, me.playAt - me.ctx.currentTime); setTimeout(() => { if (c === me && !talking(me)) state("He's listening."); }, left * 1000 + 100); }
   }
@@ -109,7 +109,7 @@
       if (!got) {
         pre.push(data); if (pre.length > 14) pre.shift(); loud = rms > bar ? loud + ms : Math.max(0, loud - ms);
         if (rms < bar) floor = Math.min(0.03, floor * 0.97 + rms * 0.03);
-        if (loud >= (his ? 280 : 120)) { if (his) hush(me); got = pre; pre = []; quiet = 0; loud = 0; state("I hear you…"); }
+        if (loud >= (his ? 280 : 120)) { if (his) hush(me); got = pre; pre = []; quiet = 0; loud = 0; tell(me, { hearing: 1 }); state("I hear you…"); }
       } else {
         got.push(data); quiet = rms > Math.max(0.008, floor * 2.2) ? 0 : quiet + ms; const all = got.reduce((n, a) => n + a.length, 0) / me.ctx.sampleRate;
         if (quiet >= 750 || all > 28) { const g = got; got = null; utter(me, g); }
@@ -119,14 +119,25 @@
   async function utter(me, parts) {
     const rate = me.ctx.sampleRate, n = parts.reduce((k, a) => k + a.length, 0), x = new Float32Array(n); let k = 0; for (const p of parts) { x.set(p, k); k += p.length; }
     const step = rate / 16000, m = Math.floor(n / step), s = new Int16Array(m); for (let i = 0; i < m; i++) { let a = 0, w = 0; for (let j = Math.floor(i * step); j < Math.max(Math.floor((i + 1) * step), Math.floor(i * step) + 1) && j < n; j++) { a += x[j]; w++; } s[i] = Math.max(-1, Math.min(1, a / (w || 1))) * 32767; }
-    const v = $("v"); if (me.eye && v.videoWidth) { const q = Math.min(1, 768 / Math.max(v.videoWidth, v.videoHeight)), cv = document.createElement("canvas"); cv.width = v.videoWidth * q; cv.height = v.videoHeight * q; cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); const j = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.75)); if (j && me.eye && c === me) send(me, 3, await j.arrayBuffer()); }
+    if (me.eye) await snap(me, true);
     if (c === me) { state("Mm…"); send(me, 2, s.buffer); }
+  }
+  // While the camera is on he gets about one small picture a second, only when something moves (or every 5 seconds).
+  async function snap(me, must) {
+    const v = $("v"); if (c !== me || !me.eye || !v.videoWidth || (!must && (me.busy || me.ws.bufferedAmount > 200000))) return; me.busy = true;
+    try {
+      const t = me.tiny ||= document.createElement("canvas"); t.width = 24; t.height = 18; const g = t.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0, 24, 18);
+      const px = g.getImageData(0, 0, 24, 18).data; let d = 0, n = 0; if (me.lastPx) for (let i = 0; i < px.length; i += 4) { const x = Math.abs(px[i] + px[i + 1] + px[i + 2] - me.lastPx[i] - me.lastPx[i + 1] - me.lastPx[i + 2]) / 3; d += x; if (x > 18) n++; } const moved = !me.lastPx || d / (px.length / 4) > 4 || n >= 9;   // the whole view shifted, or one part of it did
+      if (!moved && !must && Date.now() - me.sentAt < 5000) return; me.lastPx = px; me.sentAt = Date.now();
+      const q = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)), cv = document.createElement("canvas"); cv.width = v.videoWidth * q; cv.height = v.videoHeight * q; cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+      const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.7)); if (!b || !me.eye || c !== me) return; const m = new Uint8Array(1 + b.size); m[0] = moved ? 1 : 0; m.set(new Uint8Array(await b.arrayBuffer()), 1); send(me, 3, m.buffer);
+    } finally { me.busy = false; }
   }
   async function eye() {
     const me = c; if (!me) return;
-    const off = () => { me.eye?.getTracks().forEach((t) => t.stop()); me.eye = null; $("v").srcObject = null; $("v").style.display = "none"; $("cam").textContent = "Let him see"; tell(me, { camera: false }); lights(); };
+    const off = () => { clearInterval(me.look); me.lastPx = null; me.eye?.getTracks().forEach((t) => t.stop()); me.eye = null; $("v").srcObject = null; $("v").style.display = "none"; $("cam").textContent = "Let him see"; tell(me, { camera: false }); lights(); };
     if (me.eye) return off();
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } } }); if (c !== me) return s.getTracks().forEach((t) => t.stop()); me.eye = s; s.getTracks()[0].addEventListener("ended", () => { if (me.eye) off(); }); $("v").srcObject = s; $("v").style.display = "block"; $("cam").textContent = "Stop seeing"; lights(); }
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } } }); if (c !== me) return s.getTracks().forEach((t) => t.stop()); me.eye = s; s.getTracks()[0].addEventListener("ended", () => { if (me.eye) off(); }); $("v").srcObject = s; $("v").style.display = "block"; $("cam").textContent = "Stop seeing"; lights(); me.look = setInterval(() => snap(me), 1000); }
     catch (e) { state(e.name === "NotAllowedError" ? "The camera wasn't allowed." : "The camera isn't available here yet."); }
   }
   $("call").addEventListener("click", start); $("cam").addEventListener("click", eye);
