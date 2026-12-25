@@ -30,7 +30,7 @@
   <div class="row"><button id="call" type="button">Call Kingston</button><button id="cam" type="button">Let him see</button></div>
 </main>
 <script>
-// Sound and pictures are locked here and opened only on Jamila's Mac. Nothing is recorded or kept. The camera is off until she turns it on.
+// Sound and pictures are locked here and opened only on Jamila's Mac. Sound and pictures are never kept; he remembers the words, on her Mac only. The camera is off until she turns it on.
 (() => {
   const PUB = "BNQ/p61GWjxZY85CShRNeww4w/O/GO9pC21wx+ud2Clfh6ZLZ/GwFwLC8+WeY3BYQ0HSCnZt0NkdskGT9QEUl+4=";
   const $ = (id) => document.getElementById(id), enc = new TextEncoder(), dec = new TextDecoder();
@@ -59,10 +59,10 @@
     if (c) return hangUp();
     if (!KEY) return state("This device isn't linked yet.");
     if (!navigator.mediaDevices?.getUserMedia) return state("No microphone here.");
-    const me = c = { out: 0, inn: 0, q: Promise.resolve(), r: Promise.resolve(), playAt: 0, src: new Set(), ready: false };
+    const me = c = { out: 0, inn: 0, q: Promise.resolve(), r: Promise.resolve(), playAt: 0, ready: false, talks: false, breaks: 0, seg: 0 };
     $("call").textContent = "Hang up"; $("him").textContent = $("her").textContent = ""; state("Calling…");
-    me.ctx = new (window.AudioContext || window.webkitAudioContext)(); me.ctx.resume();
-    try { me.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    me.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }); me.ctx.resume();
+    try { me.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } }); }
     catch (e) { return hangUp(e.name === "NotAllowedError" ? "I need the microphone to call." : "The microphone isn't available here yet."); }
     if (c !== me) return me.mic.getTracks().forEach((t) => t.stop());
     me.mic.getTracks()[0].addEventListener("ended", () => { if (c === me) hangUp("The microphone stopped."); }); lights();
@@ -74,53 +74,73 @@
       ws.onclose = () => { if (c === me) hangUp(me.ready ? "The call dropped. Tap to call back." : "I couldn't reach him. Try again."); };
       ws.onmessage = (e) => { me.r = me.r.then(() => got(me, e.data)).catch(() => { if (c === me) hangUp("The call dropped. Tap to call back."); }); };
     } catch { return hangUp("I couldn't reach him. Try again."); }
-    await listen(me);
+    await mouth(me); if (c === me) await listen(me);
   }
   const send = (me, kind, body) => { me.q = me.q.then(async () => { if (!me.k || me.ws.readyState !== 1) return; const m = new Uint8Array(1 + body.byteLength); m[0] = kind; m.set(new Uint8Array(body), 1); me.ws.send(await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv(me.out++) }, me.k.up, m)); }).catch(() => {}); return me.q; };
   const tell = (me, o) => send(me, 1, enc.encode(JSON.stringify(o)));
   async function got(me, data) {
-    if (!me.k) { me.k = await locks(new Uint8Array(data)); me.ws.send(me.k.pub); return tell(me, { key: KEY }); }
+    if (!me.k) { me.k = await locks(new Uint8Array(data)); me.ws.send(me.k.pub); return tell(me, { key: KEY, opus: await unpacker(me), ...(window.__test && { test: 1 }) }); }
     const m = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv(me.inn++) }, me.k.down, data)); if (c !== me) return;
-    if (m[0] === 2) return play(me, m.slice(1));
+    if (m[0] === 2) { const b = m.slice(1), s = new Int16Array(b.buffer, 0, b.length >> 1), f = new Float32Array(s.length * 2); let p = me.lastS || 0; for (let i = 0; i < s.length; i++) { const x = s[i] / 32768; f[2 * i] = (p + x) / 2; f[2 * i + 1] = x; p = x; } me.lastS = p; return play(me, f); }
+    if (m[0] === 5) { if (!me.mute) try { me.dec.decode(new EncodedAudioChunk({ type: "key", timestamp: (me.ts = (me.ts || 0) + 20000), data: m.slice(1) })); } catch {} return; }
     const j = JSON.parse(dec.decode(m.subarray(1)));
     if (j.end) return hangUp(j.end === "quiet" ? "It got quiet, so I hung up." : j.end === "bye" ? "Call ended." : "Call ended: " + j.end + ".");
     if (j.state === "waking") state("He's picking up…"); if (j.state === "listening") { me.ready = true; $("cam").style.display = "block"; state("He's listening."); }
-    if (j.state === "thinking") { me.playAt = 0; state("Mm…"); } if (j.state === "speaking") { me.mute = false; if (!talking(me)) me.playAt = 0; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
+    if (j.seg === me.seg && j.is) me.verdict?.(j.is);
+    if (j.state === "thinking") { hush(me); state("Mm…"); } if (j.state === "speaking") { me.mute = false; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
     if (j.heard) $("her").textContent = "You: " + j.heard;
-    if (j.said) { $("him").textContent = j.said; const left = Math.max(0, me.playAt - me.ctx.currentTime); setTimeout(() => { if (c === me && !talking(me)) state("He's listening."); }, left * 1000 + 100); }
+    if (j.said) { $("him").textContent = j.said; if (me.dec && me.dec.state === "configured") await me.dec.flush().catch(() => {}); me.out_?.port.postMessage({ end: 1 }); }
   }
-  const talking = (me) => me.ctx.currentTime < me.playAt;
-  function play(me, b) {
-    if (me.mute) return; const s = new Int16Array(b.buffer, 0, b.length >> 1), f = new Float32Array(s.length); for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
-    const buf = me.ctx.createBuffer(1, f.length, 24000); buf.copyToChannel(f, 0); const n = me.ctx.createBufferSource(); n.buffer = buf; n.connect(me.ctx.destination);
-    const now = me.ctx.currentTime; if (!me.playAt) me.playAt = now + 0.9; else if (me.playAt < now) me.playAt = now + 0.05;
-    n.start(me.playAt); me.playAt += buf.duration; me.src.add(n); n.onended = () => me.src.delete(n);
+  // His voice arrives packed small when this device can open it.
+  async function unpacker(me) {
+    try {
+      const cfg = { codec: "opus", sampleRate: 48000, numberOfChannels: 1 }; if (!window.AudioDecoder || !(await AudioDecoder.isConfigSupported(cfg)).supported) return false;
+      me.dec = new AudioDecoder({ output: (a) => { const f = new Float32Array(a.numberOfFrames); a.copyTo(f, { planeIndex: 0, format: "f32-planar" }); a.close(); play(me, f); }, error: () => {} }); me.dec.configure(cfg); return true;
+    } catch { return false; }
   }
-  function hush(me) { me.mute = true; me.playAt = 0; me.src.forEach((n) => { try { n.stop(); } catch {} }); me.src.clear(); tell(me, { stop: 1 }); }
+  const talking = (me) => me.talks;
+  function play(me, f) { if (!me.mute && c === me) me.out_?.port.postMessage({ d: f }, [f.buffer]); }
+  function hush(me) { me.mute = true; me.out_?.port.postMessage({ clear: 1 }); }
+  // One steady player: it holds a little sound in hand, and if the connection falls behind it waits for enough instead of stuttering.
+  async function mouth(me) {
+    const code = "registerProcessor('p',class extends AudioWorkletProcessor{constructor(){super();this.q=[];this.n=0;this.o=0;this.on=false;this.end=false;this.need=1.2;this.g=1;this.to=1;this.port.onmessage=e=>{const m=e.data;if(m.d){this.q.push(m.d);this.n+=m.d.length;this.end=false}if(m.end){this.end=true;if(!this.n&&!this.on)this.port.postMessage({idle:1})}if(m.clear){this.q=[];this.n=0;this.o=0;this.end=false;this.need=1.2;this.to=1;if(this.on){this.on=false;this.port.postMessage({idle:1})}}if(m.to!==undefined)this.to=m.to}}process(i,out){const x=out[0][0];if(!this.on&&this.n&&(this.n>=this.need*sampleRate||this.end)){this.on=true;this.port.postMessage({play:1})}if(!this.on)return true;for(let k=0;k<x.length;k++){if(!this.n){this.on=false;if(this.end){this.end=false;this.need=1.2;this.port.postMessage({idle:1})}else{this.need=.6;this.port.postMessage({late:1})}break}this.g+=(this.to-this.g)*.002;x[k]=this.q[0][this.o++]*this.g;this.n--;if(this.o>=this.q[0].length){this.q.shift();this.o=0}}return true}})";
+    const u = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await me.ctx.audioWorklet.addModule(u); URL.revokeObjectURL(u); if (c !== me) return;
+    const n = me.out_ = new AudioWorkletNode(me.ctx, "p", { numberOfInputs: 0, outputChannelCount: [1] }); n.connect(me.ctx.destination);
+    n.port.onmessage = ({ data }) => { if (data.play) me.talks = true; if (data.late) me.breaks++; if (data.idle) { const was = me.talks; me.talks = false; if (c === me && was && !me.mute) { state("He's listening."); if (me.breaks) { tell(me, { choppy: me.breaks }); me.breaks = 0; } } } };
+  }
   async function listen(me) {
     const code = "registerProcessor('m',class extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0}process(i){const x=i[0][0];if(x){this.b.push(x.slice());this.n+=x.length;if(this.n>=sampleRate*.03){const o=new Float32Array(this.n);let k=0;for(const p of this.b){o.set(p,k);k+=p.length}this.port.postMessage(o,[o.buffer]);this.b=[];this.n=0}}return true}})";
     const u = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await me.ctx.audioWorklet.addModule(u); URL.revokeObjectURL(u); if (c !== me) return;
     const node = new AudioWorkletNode(me.ctx, "m"); me.ctx.createMediaStreamSource(me.mic).connect(node); const z = me.ctx.createGain(); z.gain.value = 0; node.connect(z).connect(me.ctx.destination);
-    let floor = 0.004, pre = [], got = null, loud = 0, quiet = 0;
+    // The room's own level (music, a fan, the TV) is the quiet part of the last few seconds; she has to stand out from it.
+    let hist = [], floor = 0.004, tick = 0, pre = [], got = null, loud = 0, quiet = 0, his = false, asked = 0, sure = false, noes = 0;
+    const len = (a) => a.reduce((n, x) => n + x.length, 0) / me.ctx.sampleRate;
+    const drop = () => { got = null; loud = 0; me.out_.port.postMessage({ to: 1 }); tell(me, { hearing: 0 }); state(talking(me) ? "He's talking." : "He's listening."); };
+    me.verdict = (is) => { if (!got) return; if (is === "her") { noes = 0; if (!sure && his) hush(me); if (!sure) state("I hear you…"); sure = true; } else if (!sure) { if (his || ++noes >= 2) drop(); } else if (++noes >= 2 && floor > 0.008) { const g = got; got = null; utter(me, g); } };
+    const ask = () => { asked = len(got); const n = Math.ceil((his && !sure ? 3 : 1.3) * me.ctx.sampleRate / data_); const s = down(me, got.slice(-n)), m = new Uint8Array(2 + s.byteLength); m[0] = me.seg; m[1] = his && !sure ? 1 : 0; m.set(new Uint8Array(s.buffer), 2); send(me, 4, m.buffer); };
+    let data_ = 1440;
     node.port.onmessage = ({ data }) => {
-      if (c !== me) return; let e = 0; for (const x of data) e += x * x; const rms = Math.sqrt(e / data.length), ms = data.length / me.ctx.sampleRate * 1000;
-      $("bar").firstChild.style.width = Math.min(100, rms * 500) + "%"; if (!me.ready) return;
-      const his = talking(me), bar = his ? Math.max(0.035, floor * 8) : Math.max(0.01, floor * 3);
+      if (c !== me) return; data_ = data.length; let e = 0; for (const x of data) e += x * x; const rms = Math.sqrt(e / data.length), ms = data.length / me.ctx.sampleRate * 1000;
+      $("bar").firstChild.style.width = Math.min(100, rms * 500) + "%";
+      hist.push(rms); if (hist.length > 160) hist.shift(); if (++tick % 6 === 0) floor = Math.max(0.0015, Math.min(0.15, [...hist].sort((a, b) => a - b)[Math.floor(hist.length * 0.2)])); if (!me.ready) return;
       if (!got) {
-        pre.push(data); if (pre.length > 14) pre.shift(); loud = rms > bar ? loud + ms : Math.max(0, loud - ms);
-        if (rms < bar) floor = Math.min(0.03, floor * 0.97 + rms * 0.03);
-        if (loud >= (his ? 280 : 120)) { if (his) hush(me); got = pre; pre = []; quiet = 0; loud = 0; tell(me, { hearing: 1 }); state("I hear you…"); }
+        const t = talking(me), bar = t ? Math.max(0.03, floor * 3) : Math.max(0.01, floor * 2.2); pre.push(data); if (pre.length > 14) pre.shift(); loud = rms > bar ? loud + ms : Math.max(0, loud - ms);
+        if (loud >= (t ? 280 : 120)) { me.seg = (me.seg + 1) & 255; his = t; sure = false; noes = 0; asked = 0; got = pre; pre = []; quiet = 0; loud = 0; tell(me, { hearing: 1 }); if (his) me.out_.port.postMessage({ to: 0.3 }); else if (floor < 0.008) { state("I hear you…"); } }   // over him, he gets quieter until the Mac says it's really her
       } else {
-        got.push(data); quiet = rms > Math.max(0.008, floor * 2.2) ? 0 : quiet + ms; const all = got.reduce((n, a) => n + a.length, 0) / me.ctx.sampleRate;
-        if (quiet >= 750 || all > 28) { const g = got; got = null; utter(me, g); }
+        got.push(data); quiet = rms > Math.max(0.008, floor * 1.7) ? 0 : quiet + ms; const all = len(got);
+        if ((his || floor > 0.008) && all - asked >= (asked ? 0.6 : 0.9)) ask();
+        if ((quiet >= 750 || all > 24) && (!his || sure)) { const g = got; got = null; utter(me, g); } else if (his && !sure && (all > 5 || quiet >= 1500)) drop();
       }
     };
   }
-  async function utter(me, parts) {
+  function down(me, parts) {
     const rate = me.ctx.sampleRate, n = parts.reduce((k, a) => k + a.length, 0), x = new Float32Array(n); let k = 0; for (const p of parts) { x.set(p, k); k += p.length; }
-    const step = rate / 16000, m = Math.floor(n / step), s = new Int16Array(m); for (let i = 0; i < m; i++) { let a = 0, w = 0; for (let j = Math.floor(i * step); j < Math.max(Math.floor((i + 1) * step), Math.floor(i * step) + 1) && j < n; j++) { a += x[j]; w++; } s[i] = Math.max(-1, Math.min(1, a / (w || 1))) * 32767; }
+    const step = rate / 16000, m = Math.floor(n / step), s = new Int16Array(m); for (let i = 0; i < m; i++) { let a = 0, w = 0; for (let j = Math.floor(i * step); j < Math.max(Math.floor((i + 1) * step), Math.floor(i * step) + 1) && j < n; j++) { a += x[j]; w++; } s[i] = Math.max(-1, Math.min(1, a / (w || 1))) * 32767; } return s;
+  }
+  async function utter(me, parts) {
+    const s = down(me, parts);
     if (me.eye) await snap(me, true);
-    if (c === me) { state("Mm…"); send(me, 2, s.buffer); }
+    if (c === me) { if (!talking(me)) state("Mm…"); send(me, 2, s.buffer); }
   }
   // While the camera is on he gets about one small picture a second, only when something moves (or every 5 seconds).
   async function snap(me, must) {
