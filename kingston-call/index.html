@@ -16,7 +16,7 @@
   #bar { height:8px; background:#222; border-radius:4px; overflow:hidden; } #bar i { display:block; height:100%; width:0; background:#d8b87c; }
   video { display:none; height:26dvh; width:100%; object-fit:contain; }
   .row { display:flex; gap:14px; } button { flex:1; background:#111; color:#f4efe6; border:2px solid #444; border-radius:14px; font-size:26px; padding:14px 8px; }
-  button:focus { border-color:#d8b87c; outline:none; } #cam, #mute { display:none; } .row button { font-size:23px; } #mute.off { background:#ff6b5e; color:#000; }
+  button:focus { border-color:#d8b87c; outline:none; } #cam, #mute, #lock { display:none; } .row { gap:10px; } .row button { font-size:21px; padding:14px 4px; } #lock.on { background:#d8b87c; color:#000; } #mute.off { background:#ff6b5e; color:#000; }
 </style>
 </head>
 <body>
@@ -27,7 +27,7 @@
   <div id="her"></div>
   <div id="him" role="log"></div>
   <video id="v" autoplay muted playsinline></video>
-  <div class="row"><button id="call" type="button">Call Kingston</button><button id="mute" type="button" aria-pressed="false">Mute</button><button id="cam" type="button">Let him see</button></div>
+  <div class="row"><button id="call" type="button">Call Kingston</button><button id="mute" type="button" aria-pressed="false">Mute</button><button id="cam" type="button">Let him see</button><button id="lock" type="button" aria-pressed="false">Lock</button></div>
 </main>
 <script>
 // Sound and pictures are locked here and opened only on Jamila's Mac. Sound and pictures are never kept; he remembers the words, on her Mac only. The camera is off until she turns it on.
@@ -41,7 +41,9 @@
   // Can this device open his voice packed small? Asked once, and never waited on for long.
   const OPUS = { codec: "opus", sampleRate: 48000, numberOfChannels: 1 }, small = Promise.race([(async () => !!window.AudioDecoder && !!(await AudioDecoder.isConfigSupported(OPUS)).supported)().catch(() => false), new Promise((r) => setTimeout(() => r(false), 1500))]);
   const state = (t) => { $("state").textContent = c?.mute && t === "He's listening." ? "You're muted. He can't hear you." : t; };
-  const lights = () => { $("on").textContent = c ? (c.mute ? "Muted" : "● Mic on") + (c.eye ? " · Camera on" : "") : ""; };
+  const lights = () => { $("on").textContent = c ? (c.mute ? "Muted" : "● Mic on") + (c.eye ? " · Camera on" : "") + (c.lock ? " · Private" : "") : ""; };
+  // The lock: the same private mode as his app. The Mac says whether it is really on; every call starts unlocked.
+  const locked = (on) => { $("lock").textContent = on ? "Unlock" : "Lock"; $("lock").className = on ? "on" : ""; $("lock").setAttribute("aria-pressed", String(on)); };
   const iv = (n) => { const b = new Uint8Array(12); new DataView(b.buffer).setUint32(8, n); return b; };
 
   async function locks(salt) {
@@ -56,7 +58,7 @@
     x.mic?.getTracks().forEach((t) => t.stop()); x.eye?.getTracks().forEach((t) => t.stop()); $("v").srcObject = null; $("v").style.display = "none";
     const ws = x.ws; if (x.k && ws?.readyState === 1) { if (note) tell(x, { why: note }); tell(x, { bye: 1 }).finally(() => ws.close()); } else try { ws?.close(); } catch {}
     try { x.dec?.close(); } catch {} x.out_?.disconnect(); x.ear?.port.close(); x.ctx?.close().catch(() => {}); awake?.release().catch(() => {}); awake = null;
-    $("cam").style.display = $("mute").style.display = "none"; $("mute").textContent = "Mute"; $("mute").className = ""; $("mute").setAttribute("aria-pressed", "false"); $("cam").textContent = "Let him see"; $("call").textContent = "Call Kingston"; $("bar").firstChild.style.width = 0; lights(); state(why || "Call ended.");
+    $("cam").style.display = $("mute").style.display = $("lock").style.display = "none"; locked(false); $("mute").textContent = "Mute"; $("mute").className = ""; $("mute").setAttribute("aria-pressed", "false"); $("cam").textContent = "Let him see"; $("call").textContent = "Call Kingston"; $("bar").firstChild.style.width = 0; lights(); state(why || "Call ended.");
   }
   async function start() {
     if (c) return hangUp();
@@ -97,24 +99,25 @@
     if (!me.k) { me.k = await locks(new Uint8Array(data)); me.ws.send(me.k.pub); return tell(me, { key: KEY, opus: !!me.dec, ...(me.id && { resume: me.id }), ...(window.__test && { test: 1 }) }); }
     const m = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv(me.inn++) }, me.k.down, data)); if (c !== me) return;
     if (m[0] === 2) { const b = m.slice(1), s = new Int16Array(b.buffer, 0, b.length >> 1), f = new Float32Array(s.length * 2); let p = me.lastS || 0; for (let i = 0; i < s.length; i++) { const x = s[i] / 32768; f[2 * i] = (p + x) / 2; f[2 * i + 1] = x; p = x; } me.lastS = p; return play(me, f); }
-    if (m[0] === 5) { if (!me.mute) try { me.dec.decode(new EncodedAudioChunk({ type: "key", timestamp: (me.ts = (me.ts || 0) + 60000), data: m.slice(1) })); } catch {} return; }
+    if (m[0] === 5) { if (!me.hush) try { me.dec.decode(new EncodedAudioChunk({ type: "key", timestamp: (me.ts = (me.ts || 0) + 60000), data: m.slice(1) })); } catch {} return; }
     const j = JSON.parse(dec.decode(m.subarray(1))); if (j.p) return; if (j.id) { me.id = j.id; me.since = 0; if (me.mute) tell(me, { muted: true }); }
     if (j.end) return hangUp(j.end === "quiet" ? "It got quiet, so I hung up." : j.end === "bye" ? "Call ended." : "Call ended: " + j.end + ".");
-    if (j.state === "waking") state("He's picking up…"); if (j.state === "listening") { me.ready = true; $("cam").style.display = $("mute").style.display = "block"; state("He's listening."); }
+    if (j.state === "waking") state("He's picking up…"); if (j.state === "listening") { me.ready = true; $("cam").style.display = me.lock ? "none" : "block"; $("mute").style.display = $("lock").style.display = "block"; state("He's listening."); }
+    if (j.lock !== undefined) { me.lock = j.lock; locked(j.lock); if (me.ready) $("cam").style.display = j.lock ? "none" : "block"; lights(); if (me.ready) state(j.sorry ? "The lock isn't available right now." : "He's listening."); return; }
     if (j.seg === me.seg && j.is) me.verdict?.(j.is);
-    if (j.state === "thinking") { hush(me); state("Mm…"); } if (j.state === "speaking") { me.mute = false; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
+    if (j.state === "thinking") { hush(me); state("Mm…"); } if (j.state === "speaking") { me.hush = false; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
     if (j.heard) $("her").textContent = "You: " + j.heard;
     if (j.said) { $("him").textContent = j.said; if (me.dec && me.dec.state === "configured") await me.dec.flush().catch(() => {}); me.out_?.port.postMessage({ end: 1 }); }
   }
   const talking = (me) => me.talks;
-  function play(me, f) { if (!me.mute && c === me) me.out_?.port.postMessage({ d: f }, [f.buffer]); }
-  function hush(me) { me.mute = true; me.out_?.port.postMessage({ clear: 1 }); }
+  function play(me, f) { if (!me.hush && c === me) me.out_?.port.postMessage({ d: f }, [f.buffer]); }
+  function hush(me) { me.hush = true; me.out_?.port.postMessage({ clear: 1 }); }
   // One steady player: it holds a little sound in hand, and if the connection falls behind it waits for enough instead of stuttering.
   async function mouth(me) {
     const code = "registerProcessor('p',class extends AudioWorkletProcessor{constructor(){super();this.q=[];this.n=0;this.o=0;this.on=false;this.end=false;this.need=.45;this.g=1;this.to=1;this.port.onmessage=e=>{const m=e.data;if(m.d){this.q.push(m.d);this.n+=m.d.length;this.end=false}if(m.end){this.end=true;if(!this.n&&!this.on)this.port.postMessage({idle:1})}if(m.clear){this.q=[];this.n=0;this.o=0;this.end=false;this.need=.45;this.to=1;if(this.on){this.on=false;this.port.postMessage({idle:1})}}if(m.to!==undefined)this.to=m.to}}process(i,out){const x=out[0][0];if(!this.on&&this.n&&(this.n>=this.need*sampleRate||this.end)){this.on=true;this.port.postMessage({play:1})}if(!this.on)return true;for(let k=0;k<x.length;k++){if(!this.n){this.on=false;if(this.end){this.end=false;this.need=.45;this.port.postMessage({idle:1})}else{this.need=.45;this.port.postMessage({late:1})}break}this.g+=(this.to-this.g)*.002;x[k]=this.q[0][this.o++]*this.g;this.n--;if(this.o>=this.q[0].length){this.q.shift();this.o=0}}return true}})";
     const u = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await me.ctx.audioWorklet.addModule(u); URL.revokeObjectURL(u); if (c !== me) return;
     const n = me.out_ = new AudioWorkletNode(me.ctx, "p", { numberOfInputs: 0, outputChannelCount: [1] }); n.connect(me.ctx.destination);
-    n.port.onmessage = ({ data }) => { if (data.play) { me.talks = true; if (me.quietAt) { tell(me, { waited: Math.round(Date.now() - me.quietAt) }); me.quietAt = 0; } } if (data.late) me.breaks++; if (data.idle) { const was = me.talks; me.talks = false; if (c === me && was && !me.mute) { state("He's listening."); if (me.breaks) { tell(me, { choppy: me.breaks }); me.breaks = 0; } } } };
+    n.port.onmessage = ({ data }) => { if (data.play) { me.talks = true; if (me.quietAt) { tell(me, { waited: Math.round(Date.now() - me.quietAt) }); me.quietAt = 0; } } if (data.late) me.breaks++; if (data.idle) { const was = me.talks; me.talks = false; if (c === me && was && !me.hush) { state("He's listening."); if (me.breaks) { tell(me, { choppy: me.breaks }); me.breaks = 0; } } } };
   }
   async function listen(me) {
     const code = "registerProcessor('m',class extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0}process(i){const x=i[0][0];if(x){this.b.push(x.slice());this.n+=x.length;if(this.n>=sampleRate*.03){const o=new Float32Array(this.n);let k=0;for(const p of this.b){o.set(p,k);k+=p.length}this.port.postMessage(o,[o.buffer]);this.b=[];this.n=0}}return true}})";
@@ -175,9 +178,12 @@
     if (me.mute) me.drop?.(); $("bar").firstChild.style.width = 0; $("mute").textContent = me.mute ? "Unmute" : "Mute"; $("mute").className = me.mute ? "off" : ""; $("mute").setAttribute("aria-pressed", String(me.mute));
     tell(me, { muted: me.mute }); lights(); if (me.k) state(talking(me) ? "He's talking." : "He's listening.");
   }
-  $("mute").addEventListener("click", mute); $("call").addEventListener("click", start); $("cam").addEventListener("click", eye);
+  async function lock() {
+    const me = c; if (!me?.ready || !me.k) return; const on = !me.lock; if (on && me.eye) await eye(); me.drop?.(); hush(me); state(on ? "Locking…" : "Unlocking…"); tell(me, { lock: on });
+  }
+  $("lock").addEventListener("click", lock); $("mute").addEventListener("click", mute); $("call").addEventListener("click", start); $("cam").addEventListener("click", eye);
   // Glasses wristband: a swipe moves between the two buttons, a pinch presses.
-  document.addEventListener("keydown", (e) => { if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return; e.preventDefault(); const all = ["call", "mute", "cam"].map($).filter((b) => getComputedStyle(b).display !== "none"), at = all.indexOf(document.activeElement); all[Math.max(0, Math.min(all.length - 1, at + (/Right|Down/.test(e.key) ? 1 : -1)))].focus(); });
+  document.addEventListener("keydown", (e) => { if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return; e.preventDefault(); const all = ["call", "mute", "cam", "lock"].map($).filter((b) => getComputedStyle(b).display !== "none"), at = all.indexOf(document.activeElement); all[Math.max(0, Math.min(all.length - 1, at + (/Right|Down/.test(e.key) ? 1 : -1)))].focus(); });
   // If the glasses' screen dims, the camera goes off at once and the call waits a moment for her; closing the page ends it.
   document.addEventListener("visibilitychange", () => { const me = c; if (!me) return; clearTimeout(me.away); if (document.hidden) { if (me.eye) eye(); tell(me, { why: "screen went away" }); me.away = setTimeout(() => { if (c === me) hangUp("The screen was off, so I hung up.", "screen stayed away"); }, me.mute ? 600000 : 20000); } else me.ctx.resume(); });
   window.addEventListener("pagehide", () => hangUp("", "page closed"));
