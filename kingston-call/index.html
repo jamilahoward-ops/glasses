@@ -90,7 +90,7 @@
   }
   function again(me) {
     if (c !== me) return; me.go++; me.k = null; me.since ||= Date.now(); me.api = null; me.drop?.();
-    if (Date.now() - me.since > 40000) return hangUp(me.ready ? "The connection was lost. Tap to call back." : "I couldn't reach him. Try again.");
+    if (Date.now() - me.since > 170000) return hangUp(me.ready ? "The connection was lost. Tap to call back." : "I couldn't reach him. Try again.");
     state(me.id ? "Reconnecting…" : "Calling…"); setTimeout(() => { if (c === me) connect(me); }, 700);
   }
   const send = (me, kind, body) => { me.q = me.q.then(async () => { const k = me.k; if (!k || me.ws.readyState !== 1) return; const m = new Uint8Array(1 + body.byteLength); m[0] = kind; m.set(new Uint8Array(body), 1); me.ws.send(await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv(me.out++) }, k.up, m)); }).catch(() => {}); return me.q; };
