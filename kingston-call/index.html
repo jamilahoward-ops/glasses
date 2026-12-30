@@ -106,6 +106,9 @@
     if (j.lock !== undefined) { me.lock = j.lock; locked(j.lock); if (me.ready) $("cam").style.display = j.lock ? "none" : "block"; lights(); if (me.ready) state(j.sorry ? "The lock isn't available right now." : "He's listening."); return; }
     if (j.seg === me.seg && j.is) me.verdict?.(j.is);
     if (j.state === "thinking") { hush(me); state("Mm…"); } if (j.state === "speaking") { me.hush = false; state("He's talking."); } if (j.state === "sorry") state("He lost that. Say it again?");
+    if (j.emergency) { let b = document.getElementById("sos"); if (!b) { b = document.createElement("div"); b.id = "sos"; b.setAttribute("role", "alert"); b.style.cssText = "position:fixed;inset:0 0 auto 0;z-index:99;background:#b00020;color:#fff;padding:20px;text-align:center;font:600 20px system-ui"; document.body.append(b); }
+      b.textContent = j.words || "Call 911 right now."; for (const n of j.emergency === "988" ? ["988", "911"] : ["911"]) { const a = document.createElement("a"); a.href = "tel:" + n; a.textContent = "Call " + n; a.style.cssText = "display:block;margin:14px auto 0;max-width:420px;padding:18px;border-radius:16px;background:#fff;color:#b00020;text-decoration:none"; b.append(a); }
+      const x = document.createElement("button"); x.textContent = "Close"; x.style.cssText = "margin-top:12px;background:none;border:0;color:#fff;text-decoration:underline;font:16px system-ui"; x.onclick = () => b.remove(); b.append(x); }
     if (j.heard) $("her").textContent = "You: " + j.heard;
     if (j.said) { $("him").textContent = j.said; if (me.dec && me.dec.state === "configured") await me.dec.flush().catch(() => {}); me.out_?.port.postMessage({ end: 1 }); }
   }
